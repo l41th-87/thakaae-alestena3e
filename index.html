@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مساعدي الخاص</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#00a884" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Tahoma, sans-serif; background: #121212; color: #fff; height: 100vh; display: flex; overflow: hidden; }
+    .sidebar { width: 270px; min-width: 220px; background: #181818; border-left: 1px solid #2c2c2c; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .sidebar h4 { margin: 0; font-size: 13px; color: #ccc; }
+    .conv-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .conv-item { padding: 9px 10px; border-radius: 8px; background: #222; cursor: pointer; font-size: 13px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .conv-item.active { background: #2b5278; }
+    .conv-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .conv-btns { display: flex; gap: 4px; }
+    .icon-btn { background: transparent; color: #ddd; border: none; cursor: pointer; font-size: 13px; padding: 2px 5px; border-radius: 5px; }
+    .icon-btn:hover { background: rgba(255,255,255,0.12); }
+    .del-btn { color: #ff7b7b; }
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px; gap: 10px; }
+    .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .controls input { padding: 7px 9px; border-radius: 8px; border: 1px solid #3a3a3a; background: #202020; color: #fff; font-size: 13px; }
+    .controls input.name-in { width: 130px; }
+    .controls input.pin-in { width: 110px; }
+    #chat { flex: 1; min-height: 180px; overflow-y: auto; border: 1px solid #333; border-radius: 10px; background: #1b1b1b; padding: 12px; white-space: pre-wrap; }
+    .msg { margin: 8px 0; padding: 10px 12px; border-radius: 8px; line-height: 1.7; max-width: 92%; }
+    .user { background: #2b5278; margin-right: auto; }
+    .bot { background: #2b2b2b; }
+    #row { display: flex; gap: 8px; }
+    #msg { flex: 1; min-width: 0; padding: 11px; border-radius: 8px; border: none; font-size: 14px; }
+    button { padding: 9px 13px; border-radius: 8px; border: none; background: #00a884; color: #fff; cursor: pointer; font-size: 13px; }
+    button.sec { background: #3b3b3b; }
+    #status { font-size: 12px; color: #bbb; min-height: 18px; }
+    @media (max-width: 700px) {
+      body { flex-direction: column; overflow: auto; height: auto; min-height: 100vh; }
+      .sidebar { width: 100%; max-height: 200px; border-left: none; border-bottom: 1px solid #2c2c2c; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <button onclick="newConversation()">+ محادثة جديدة</button>
+    <h4>المحادثات المحفوظة</h4>
+    <div id="convList" class="conv-list"></div>
+  </aside>
+
+
+  <main class="main">
+    <div class="top">
+      <h3 id="titleHeading" style="margin:0;">مساعدي الخاص</h3>
+      <div class="controls">
+        <input id="assistantName" class="name-in" placeholder="اسم المساعد" onchange="saveSettings()" />
+        <input id="appPin" class="pin-in" type="password" placeholder="رمز PIN" onchange="saveSettings()" />
+        <button class="sec" onclick="exportChat()">حفظ .txt</button>
+      </div>
+    </div>
+
+
+    <div id="chat"></div>
+
+
+    <div id="row">
+      <input id="msg" placeholder="اكتب سؤالك..." onkeydown="if(event.key==='Enter') sendMsg()" />
+      <button onclick="sendMsg()">إرسال</button>
+    </div>
+    <div id="status"></div>
+  </main>
+
+
+  <script>
+    const API = window.location.origin.startsWith("http") ? window.location.origin : "http://localhost:3000";
+    const STORAGE_KEY = "groq_local_conversations_v2";
+    const NAME_KEY = "groq_local_assistant_name_v1";
+    const PIN_KEY = "groq_local_app_pin_v1";
+
+
+    let assistantName = localStorage.getItem(NAME_KEY) || "لُبّ";
+    let appPin = localStorage.getItem(PIN_KEY) || "";
+    let state = loadState();
+
+
+    document.getElementById("assistantName").value = assistantName;
+    document.getElementById("appPin").value = appPin;
+    updateHeading();
+
+
+    function makeEmptyConv() {
+      return { id: "conv_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6), title: "محادثة جديدة", messages: [] };
+    }
+
+
+    function loadState() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+        if (raw && Array.isArray(raw.conversations) && raw.conversations.length) {
+          raw.conversations.forEach((c) => {
+            if (!c.messages || c.messages.length === 0) c.title = "محادثة جديدة";
+          });
+          return raw;
+        }
+      } catch {}
+      const first = makeEmptyConv();
+      return { activeId: first.id, conversations: [first] };
+    }
+
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+
+    function getActive() {
+      return state.conversations.find((c) => c.id === state.activeId) || state.conversations[0];
+    }
+
+
+    function updateHeading() {
+      document.getElementById("titleHeading").textContent = `مساعدي الخاص (${assistantName})`;
+    }
+
+
+    function saveSettings() {
+      assistantName = document.getElementById("assistantName").value.trim() || "لُبّ";
+      appPin = document.getElementById("appPin").value;
+      localStorage.setItem(NAME_KEY, assistantName);
+      localStorage.setItem(PIN_KEY, appPin);
+      updateHeading();
+      document.getElementById("status").textContent = "تم حفظ الإعدادات.";
+    }
+
+
+    function apiHeaders() {
+      const h = { "Content-Type": "application/json" };
+      if (appPin) h["x-app-pin"] = appPin;
+      return h;
+    }
+
+
+    function renderSidebar() {
+      const list = document.getElementById("convList");
+      list.innerHTML = "";
+      state.conversations.forEach((conv) => {
+        if (!conv.messages || conv.messages.length === 0) conv.title = "محادثة جديدة";
+        const item = document.createElement("div");
+        item.className = "conv-item" + (conv.id === state.activeId ? " active" : "");
+        item.onclick = () => switchConversation(conv.id);
+
+
+        const span = document.createElement("span");
+        span.className = "conv-title";
+        span.textContent = conv.title || "محادثة جديدة";
+        item.appendChild(span);
+
+
+        const btns = document.createElement("div");
+        btns.className = "conv-btns";
+
+
+        const renameBtn = document.createElement("button");
+        renameBtn.className = "icon-btn";
+        renameBtn.title = "إعادة تسمية";
+        renameBtn.textContent = "✎";
+        renameBtn.onclick = (e) => {
+          e.stopPropagation();
+          renameConversation(conv.id);
+        };
+
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "icon-btn del-btn";
+        delBtn.title = "حذف";
+        delBtn.textContent = "✕";
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          deleteConversation(conv.id);
+        };
+
+
+        btns.appendChild(renameBtn);
+        btns.appendChild(delBtn);
+        item.appendChild(btns);
+        list.appendChild(item);
+      });
+    }
+
+
+    function renderChat() {
+      const chat = document.getElementById("chat");
+      chat.innerHTML = "";
+      const conv = getActive();
+      conv.messages.forEach((m) => {
+        const div = document.createElement("div");
+        div.className = "msg " + (m.role === "user" ? "user" : "bot");
+        div.textContent = m.content;
+        chat.appendChild(div);
+      });
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+
+    async function newConversation() {
+      const conv = makeEmptyConv();
+      state.conversations.unshift(conv);
+      state.activeId = conv.id;
+      saveState();
+      renderSidebar();
+      renderChat();
+      try {
+        await fetch(`${API}/reset`, {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ sessionId: conv.id, assistantName })
+        });
+      } catch {}
+    }
+
+
+    function switchConversation(id) {
+      state.activeId = id;
+      saveState();
+      renderSidebar();
+      renderChat();
+    }
+
+
+    function renameConversation(id) {
+      const conv = state.conversations.find((c) => c.id === id);
+      if (!conv) return;
+      const next = prompt("اكتب الاسم الجديد للمحادثة:", conv.title || "محادثة جديدة");
+      if (next === null) return;
+      const clean = next.trim();
+      conv.title = clean || (conv.messages.length ? conv.messages[0].content.slice(0, 26) : "محادثة جديدة");
+      saveState();
+      renderSidebar();
+    }
+
+
+    function deleteConversation(id) {
+      state.conversations = state.conversations.filter((c) => c.id !== id);
+      if (!state.conversations.length) {
+        const fresh = makeEmptyConv();
+        state.conversations.push(fresh);
+      }
+      if (state.activeId === id) state.activeId = state.conversations[0].id;
+      saveState();
+      renderSidebar();
+      renderChat();
+    }
+
+
+    async function sendMsg() {
+      const input = document.getElementById("msg");
+      const status = document.getElementById("status");
+      const message = input.value.trim();
+      if (!message) return;
+      input.value = "";
+      status.textContent = "";
+
+
+      const conv = getActive();
+      if (conv.messages.length === 0) {
+        conv.title = message.slice(0, 26);
+      }
+      conv.messages.push({ role: "user", content: message });
+      saveState();
+      renderSidebar();
+      renderChat();
+
+
+      const chat = document.getElementById("chat");
+      const loading = document.createElement("div");
+      loading.className = "msg bot";
+      loading.textContent = "جاري التفكير...";
+      chat.appendChild(loading);
+      chat.scrollTop = chat.scrollHeight;
+
+
+      try {
+        const res = await fetch(`${API}/chat`, {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ message, sessionId: conv.id, assistantName })
+        });
+        const data = await res.json();
+        if (data.reply) {
+          conv.messages.push({ role: "assistant", content: data.reply });
+          saveState();
+          renderChat();
+          if (data.model) status.textContent = `الاسم: ${assistantName} | النموذج: ${data.model}`;
+        } else {
+          loading.textContent = data.error || "بدون رد";
+        }
+      } catch {
+        loading.textContent = "تأكد أن server.js شغال.";
+      }
+    }
+
+
+    async function exportChat() {
+      const conv = getActive();
+      try {
+        const res = await fetch(`${API}/export`, {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ sessionId: conv.id, title: conv.title, messages: conv.messages })
+        });
+        const data = await res.json();
+        document.getElementById("status").textContent = data.ok ? `تم الحفظ: ${data.file}` : (data.error || "فشل الحفظ.");
+      } catch {
+        document.getElementById("status").textContent = "تعذر الاتصال بالسيرفر.";
+      }
+    }
+
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+
+    renderSidebar();
+    renderChat();
+  </script>
+</body>
+</html>
+
